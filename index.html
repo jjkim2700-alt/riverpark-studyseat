@@ -51,9 +51,11 @@
 
     <!-- 1. 이용자 정보 입력 (자동 기억) -->
     <section class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
-      <div class="flex items-center justify-between">
+      <div class="flex flex-wrap items-center justify-between gap-1">
         <h2 class="text-sm font-extrabold text-slate-800">1) 이용자 정보 입력</h2>
-        <span class="text-[11px] text-slate-400">1회 3시간 · 1인 1좌석</span>
+        <span id="rule-badge" class="text-[11px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+          평일 15시 전 6시간 · 이후/주말 3시간
+        </span>
       </div>
       <div class="grid grid-cols-3 gap-2 text-xs">
         <div>
@@ -80,7 +82,7 @@
           <div class="text-[11px] text-blue-700 mt-0.5" id="my-seat-time"></div>
         </div>
         <div class="flex items-center gap-1.5">
-          <button onclick="doExtendMySeat()" class="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold">+3시간 연장</button>
+          <button id="btn-extend" onclick="doExtendMySeat()" class="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold">+3시간 연장</button>
           <button onclick="doReturnMySeat()" class="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold">조기 퇴실(반납)</button>
         </div>
       </div>
@@ -116,8 +118,8 @@
         </div>
       </div>
 
-      <p class="text-[11px] text-slate-500 text-center">
-        좌우로 스크롤하여 원하는 <strong>초록색 빈 좌석 번호</strong>를 누르면 즉시 3시간 예약됩니다.
+      <p id="booking-hint" class="text-[11px] text-slate-500 text-center">
+        좌우로 스크롤하여 원하는 <strong>초록색 빈 좌석 번호</strong>를 누르면 즉시 예약됩니다.
       </p>
 
       <!-- 실제 좌석 배치도 컨테이너 -->
@@ -134,9 +136,9 @@
     <!-- 이용 안내 -->
     <section class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm text-xs text-slate-600 space-y-1.5">
       <div class="font-extrabold text-slate-800">📌 독서실 좌석 이용 규칙</div>
-      <ul class="list-disc pl-4 space-y-1">
-        <li>1회 예약 시 <strong>3시간</strong> 동안 해당 좌석을 이용할 수 있으며, 3시간 종료 시 자동으로 빈 좌석으로 전환됩니다.</li>
-        <li>계속 이용하실 경우 <strong>종료 30분 전부터 [+3시간 연장]</strong>이 가능합니다.</li>
+      <ul id="rules-list" class="list-disc pl-4 space-y-1">
+        <li><strong>평일(월~금) 15시 이전</strong> 예약 시 <strong>6시간</strong>, <strong>평일 15시 이후 및 주말(토·일)</strong> 예약 시 <strong>3시간</strong> 동안 이용할 수 있으며, 종료 시 자동으로 빈 좌석으로 전환됩니다.</li>
+        <li>계속 이용하실 경우 요일·시간대와 관계없이 <strong>종료 30분 전부터 [+3시간 연장]</strong>이 가능합니다.</li>
         <li>자리를 비우거나 일찍 퇴실하실 때는 다른 입주민을 위해 <strong>[조기 퇴실(반납)]</strong>을 꼭 눌러주세요.</li>
         <li>개인정보 보호를 위해 좌석 화면에는 이름·동호수가 표시되지 않고 종료 시각만 표기됩니다.</li>
       </ul>
@@ -152,7 +154,7 @@
     const SUPABASE_URL = 'https://jpzynmigxomrvzvgsbtb.supabase.co';
     const SUPABASE_KEY = 'sb_publishable_xlMCuUglGlUm-dULCUMZGQ_Cm26E4A5';
 
-    // 첨부 이미지와 100% 동일한 좌석 배치 구조
+    // 좌석 배치 구조 (기존 앱과 100% 동일)
     const MALE_BLOCKS = [
       [[30], [29], [28]],
       [[27, 24], [26, 23], [25, 22]],
@@ -173,6 +175,14 @@
     let currentRoom = '남자';
     let occupiedMap = {}; // seat_no -> end_at
     let myBooking = null;
+    let currentSettings = {
+      weekday_cutoff_hour: 15,
+      weekday_before_hours: 6,
+      default_hours: 3,
+      extend_hours: 3,
+      extend_before_minutes: 30,
+      current_booking_hours: 3
+    };
 
     async function callRpc(fnName, body = {}) {
       const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fnName}`, {
@@ -192,9 +202,25 @@
       return `${hh}:${mm}`;
     }
 
+    function applySettingsToUI(s) {
+      if (!s) return;
+      currentSettings = s;
+      document.getElementById('rule-badge').textContent =
+        `현재 예약 시 ${s.current_booking_hours}시간 (평일 ${s.weekday_cutoff_hour}시 전 ${s.weekday_before_hours}시간 · 이후/주말 ${s.default_hours}시간)`;
+      document.getElementById('booking-hint').innerHTML =
+        `좌우로 스크롤하여 원하는 <strong>초록색 빈 좌석 번호</strong>를 누르면 지금 기준으로 즉시 <strong>${s.current_booking_hours}시간</strong> 예약됩니다.`;
+      document.getElementById('btn-extend').textContent = `+${s.extend_hours}시간 연장`;
+      document.getElementById('rules-list').innerHTML = `
+        <li><strong>평일(월~금) ${s.weekday_cutoff_hour}시 이전</strong> 예약 시 <strong>${s.weekday_before_hours}시간</strong>, <strong>평일 ${s.weekday_cutoff_hour}시 이후 및 주말(토·일)</strong> 예약 시 <strong>${s.default_hours}시간</strong> 동안 이용할 수 있으며, 종료 시 자동으로 빈 좌석으로 전환됩니다.</li>
+        <li>계속 이용하실 경우 요일·시간대와 관계없이 <strong>종료 ${s.extend_before_minutes}분 전부터 [+${s.extend_hours}시간 연장]</strong>이 가능합니다.</li>
+        <li>자리를 비우거나 일찍 퇴실하실 때는 다른 입주민을 위해 <strong>[조기 퇴실(반납)]</strong>을 꼭 눌러주세요.</li>
+        <li>개인정보 보호를 위해 좌석 화면에는 이름·동호수가 표시되지 않고 종료 시각만 표기됩니다.</li>
+      `;
+    }
+
     function saveUserLocal() {
       try {
-        localStorage.setItem('rp_study_user', JSON.stringify({
+        localStorage.setItem('rp_study_user_v2', JSON.stringify({
           dong: document.getElementById('u-dong').value.trim(),
           ho: document.getElementById('u-ho').value.trim(),
           name: document.getElementById('u-name').value.trim()
@@ -204,7 +230,7 @@
 
     function loadUserLocal() {
       try {
-        const saved = JSON.parse(localStorage.getItem('rp_study_user') || '{}');
+        const saved = JSON.parse(localStorage.getItem('rp_study_user_v2') || localStorage.getItem('rp_study_user') || '{}');
         if (saved.dong) document.getElementById('u-dong').value = saved.dong;
         if (saved.ho) document.getElementById('u-ho').value = saved.ho;
         if (saved.name) document.getElementById('u-name').value = saved.name;
@@ -233,7 +259,8 @@
 
     async function loadSeats() {
       try {
-        const data = await callRpc('get_study_seats', { p_room: currentRoom });
+        const data = await callRpc('get_study_seats_v2', { p_room: currentRoom });
+        if (data.settings) applySettingsToUI(data.settings);
         occupiedMap = {};
         (data.seats || []).forEach(s => { occupiedMap[s.seat_no] = s.end_at; });
         const total = currentRoom === '남자' ? 30 : 29;
@@ -295,11 +322,12 @@
         }
         return;
       }
-      if (!confirm(`[${currentRoom} 독서실 ${seatNo}번 좌석]을 예약하시겠습니까?\n(${u.dong}동 ${u.ho}호 ${u.name}님 / 지금부터 3시간)`)) return;
+      const hrs = currentSettings.current_booking_hours || 3;
+      if (!confirm(`[${currentRoom} 독서실 ${seatNo}번 좌석]을 예약하시겠습니까?\n(${u.dong}동 ${u.ho}호 ${u.name}님 / 지금부터 ${hrs}시간)`)) return;
 
       setLoading(true);
       try {
-        const res = await callRpc('book_study_seat', {
+        const res = await callRpc('book_study_seat_v2', {
           p_room: currentRoom, p_seat_no: seatNo,
           p_dong: u.dong, p_ho: u.ho, p_name: u.name
         });
@@ -320,7 +348,7 @@
         return;
       }
       try {
-        const res = await callRpc('find_my_study_seat', { p_dong: u.dong, p_ho: u.ho, p_name: u.name });
+        const res = await callRpc('find_my_study_seat_v2', { p_dong: u.dong, p_ho: u.ho, p_name: u.name });
         myBooking = res.booking || null;
         const bar = document.getElementById('my-seat-bar');
         if (myBooking) {
@@ -340,10 +368,11 @@
     async function doExtendMySeat() {
       if (!myBooking) return;
       const u = getUserInfo();
-      if (!confirm(`[${myBooking.room} 독서실 ${myBooking.seat_no}번 좌석]을 3시간 연장하시겠습니까?`)) return;
+      const extHrs = currentSettings.extend_hours || 3;
+      if (!confirm(`[${myBooking.room} 독서실 ${myBooking.seat_no}번 좌석]을 ${extHrs}시간 연장하시겠습니까?`)) return;
       setLoading(true);
       try {
-        const res = await callRpc('extend_study_seat', {
+        const res = await callRpc('extend_study_seat_v2', {
           p_room: myBooking.room, p_seat_no: myBooking.seat_no,
           p_dong: u.dong, p_ho: u.ho, p_name: u.name
         });
@@ -360,7 +389,7 @@
       if (!confirm(`[${myBooking.room} 독서실 ${myBooking.seat_no}번 좌석]을 반납(조기 퇴실)하시겠습니까?`)) return;
       setLoading(true);
       try {
-        const res = await callRpc('return_study_seat', {
+        const res = await callRpc('return_study_seat_v2', {
           p_room: myBooking.room, p_seat_no: myBooking.seat_no,
           p_dong: u.dong, p_ho: u.ho, p_name: u.name
         });
